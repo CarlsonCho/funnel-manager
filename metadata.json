@@ -1,0 +1,6 @@
+{
+  "name": "SK hynix Funnel Manager V2.0",
+  "description": "Enterprise memory project, BOM, vendor, and part management workspace for SK hynix funnel tracking.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
