@@ -26,8 +26,10 @@ import {
   DEVICE_DESIGN_STATUS_OPTIONS,
   DEVICE_DESIGN_STATUS_STYLES,
   deriveDefaultDemandGroup,
+  deriveProjectMpEolFromRunRates,
   formatDramProcessNodeDisplay,
   formatKstDate,
+  formatQuarterDisplay,
   getQuarterOptionsAroundYear,
   validateBomInput,
 } from '../utils/businessRules';
@@ -382,17 +384,30 @@ export function ProjectDetailView({
         </div>
 
         <div className="grid grid-cols-2 gap-0 border-t border-slate-100 bg-slate-50/60 sm:grid-cols-4 lg:grid-cols-6">
-          {[
-            { label: 'Original MP Start', value: project.OriginalMPStart || '—' },
-            { label: 'Current MP Start', value: project.CurrentMPStart || '—' },
-            { label: 'Original EOL', value: project.OriginalEOL || '—' },
-            { label: 'Current EOL', value: project.CurrentEOL || '—' },
-            { label: 'LC Effective Qtr', value: project.LifeCycleEffectiveQuarter || '—' },
-            {
-              label: 'Updated (KST) / Ver',
-              value: `${formatKstDate(project.UpdatedAt)} · v${project.RecordVersion}`,
-            },
-          ].map((item) => (
+          {(() => {
+            const derived = deriveProjectMpEolFromRunRates(
+              project,
+              snapshot.runRates,
+              activeSnapshot?.SnapshotID ?? null,
+            );
+            return [
+              { label: 'Original MP Start', value: formatQuarterDisplay(project.OriginalMPStart) || '—' },
+              {
+                label: derived.isDerivedFromRunRate ? 'Current MP Start (RR)' : 'Current MP Start',
+                value: formatQuarterDisplay(derived.mpStart) || '—',
+              },
+              { label: 'Original EOL', value: formatQuarterDisplay(project.OriginalEOL) || '—' },
+              {
+                label: derived.isDerivedFromRunRate ? 'Current EOL (RR)' : 'Current EOL',
+                value: formatQuarterDisplay(derived.eol) || '—',
+              },
+              { label: 'LC Effective Qtr', value: formatQuarterDisplay(project.LifeCycleEffectiveQuarter) || '—' },
+              {
+                label: 'Updated (KST) / Ver',
+                value: `${formatKstDate(project.UpdatedAt)} · v${project.RecordVersion}`,
+              },
+            ];
+          })().map((item) => (
             <div key={item.label} className="px-3.5 py-2 border-r border-slate-100 last:border-r-0">
               <p className="text-[10px] font-medium text-slate-400">{item.label}</p>
               <p className="mt-0.5 font-mono text-[11px] tabular-nums text-slate-700 truncate">
@@ -660,7 +675,7 @@ export function ProjectDetailView({
                         </button>
                       </td>
                       <td className="px-2 py-2 font-mono text-[10.5px] tabular-nums text-slate-600 whitespace-nowrap">
-                        {bom.DesignStatusEffectiveQuarter || <span className="text-slate-300">—</span>}
+                        {formatQuarterDisplay(bom.DesignStatusEffectiveQuarter) || <span className="text-slate-300">—</span>}
                       </td>
                       <td className="px-2 py-2 font-mono text-[10.5px] tabular-nums text-slate-500 whitespace-nowrap">
                         {formatKstDate(bom.DesignStatusLastUpdated)}

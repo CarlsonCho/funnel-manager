@@ -21,6 +21,7 @@ import type {
 import {
   DRAM_PROCESS_NODE_OPTIONS,
   formatKstDate,
+  normalizeTextKey,
   validatePartInput,
   validateVendorInput,
 } from '../utils/businessRules';
@@ -215,7 +216,14 @@ export function VendorsPartsView({
     }
     setVendorBusy(true);
     try {
-      await onSaveVendor(editingVendor?.VendorID ?? null, vendorForm);
+      const resolvedInput: VendorInput = {
+        ...vendorForm,
+        IsRambus:
+          editingVendor !== null
+            ? editingVendor.IsRambus || normalizeTextKey(vendorForm.VendorName) === 'rambus'
+            : normalizeTextKey(vendorForm.VendorName) === 'rambus',
+      };
+      await onSaveVendor(editingVendor?.VendorID ?? null, resolvedInput);
       setVendorModalOpen(false);
     } catch (err) {
       if (err instanceof DalValidationError) {
@@ -427,7 +435,6 @@ export function VendorsPartsView({
                   <tr>
                     <th className="px-3 py-2.5">VendorID</th>
                     <th className="px-3 py-2.5">VendorName</th>
-                    <th className="px-3 py-2.5">IsRambus</th>
                     <th className="px-3 py-2.5 text-right">Parts</th>
                     <th className="px-3 py-2.5">VendorComment</th>
                     <th className="px-3 py-2.5">Updated (KST)</th>
@@ -437,7 +444,7 @@ export function VendorsPartsView({
                 <tbody className="divide-y divide-slate-100">
                   {vendors.length === 0 ? (
                     <tr>
-                      <td colSpan={7} className="px-4 py-12 text-center">
+                      <td colSpan={6} className="px-4 py-12 text-center">
                         <Building2 className="mx-auto h-6 w-6 text-slate-300" />
                         <p className="mt-2 text-xs font-medium text-slate-700">
                           No vendors registered yet
@@ -456,7 +463,7 @@ export function VendorsPartsView({
                     </tr>
                   ) : filteredVendors.length === 0 ? (
                     <tr>
-                      <td colSpan={7} className="px-4 py-8 text-center text-xs text-slate-500">
+                      <td colSpan={6} className="px-4 py-8 text-center text-xs text-slate-500">
                         No vendors match &ldquo;{vendorSearch}&rdquo;.
                       </td>
                     </tr>
@@ -468,11 +475,7 @@ export function VendorsPartsView({
                         <tr
                           key={v.VendorID}
                           className={`transition-colors hover:bg-slate-50 ${
-                            highlighted
-                              ? 'bg-blue-50/70'
-                              : v.IsRambus
-                                ? 'bg-blue-50/20'
-                                : 'bg-white'
+                            highlighted ? 'bg-blue-50/70' : 'bg-white'
                           }`}
                         >
                           <td className="px-3 py-2 font-mono text-[11px] tabular-nums text-slate-500 whitespace-nowrap">
@@ -480,13 +483,6 @@ export function VendorsPartsView({
                           </td>
                           <td className="px-3 py-2 font-medium text-slate-900 whitespace-nowrap">
                             {v.VendorName}
-                          </td>
-                          <td className="px-3 py-2 font-mono text-[11px] whitespace-nowrap">
-                            {v.IsRambus ? (
-                              <RambusBadge />
-                            ) : (
-                              <span className="text-slate-400">No</span>
-                            )}
                           </td>
                           <td className="px-3 py-2 text-right font-mono text-[11px] tabular-nums text-slate-700">
                             {partCount}
@@ -862,21 +858,6 @@ export function VendorsPartsView({
               <p className="mt-1 text-[11px] text-red-600">{vendorErrors.VendorName}</p>
             )}
           </div>
-
-          <label className="flex items-center gap-2 rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-800 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={vendorForm.IsRambus}
-              onChange={(e) =>
-                setVendorForm((prev) => ({ ...prev, IsRambus: e.target.checked }))
-              }
-              className="accent-blue-700"
-            />
-            <span className="font-medium">IsRambus</span>
-            <span className="text-[11px] text-slate-500">
-              (Highlights parts across BOM &amp; Master grids)
-            </span>
-          </label>
 
           <div>
             <label htmlFor="vnd-comment" className="block text-[11px] font-medium text-slate-700">

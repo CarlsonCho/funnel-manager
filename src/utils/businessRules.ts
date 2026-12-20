@@ -9,6 +9,7 @@ import type {
   ProjectLifeCycle,
   ProjectRecord,
   ReferenceDataRecord,
+  RunRateRecord,
   ValidationResult,
   VendorInput,
   VendorRecord,
@@ -295,9 +296,124 @@ export function isValidQuarter(value: string | undefined | null): boolean {
   return /^\d{4}-Q[1-4]$/.test(value.trim());
 }
 
+function expandTwoDigitYear(yearStr: string): number {
+  const num = Number.parseInt(yearStr, 10);
+  if (yearStr.length === 4) return num;
+  return num <= 69 ? 2000 + num : 1900 + num;
+}
+
+/**
+ * Normalizes common quarter notations (e.g. "2022-Q1", "2022Q1", "2022 Q1",
+ * "Q1'22", "Q1 2022", "Q1-22", "1Q'22") into canonical "YYYY-Q#" format.
+ */
 export function normalizeQuarter(value: string | undefined | null): string {
   if (!value) return '';
-  return value.trim().toUpperCase().replace(/\s+/g, '');
+  const cleaned = String(value)
+    .trim()
+    .toUpperCase()
+    .replace(/[’‘`]/g, "'");
+  if (!cleaned) return '';
+
+  // YYYY-Q#, YYYY Q#, YYYY/Q#, YYYYQ#
+  const yearFirst = /^(\d{4})[\s\-/]?Q([1-4])$/.exec(cleaned);
+  if (yearFirst) {
+    return `${yearFirst[1]}-Q${yearFirst[2]}`;
+  }
+
+  // Q#'YY, Q#'YYYY, Q# YY, Q# YYYY, Q#-YY, Q#-YYYY, Q#/YY, Q#/YYYY, Q#YY, Q#YYYY
+  const qFirst = /^Q([1-4])[\s\-/']?(\d{2}|\d{4})$/.exec(cleaned);
+  if (qFirst) {
+    const year = expandTwoDigitYear(qFirst[2]);
+    return `${year}-Q${qFirst[1]}`;
+  }
+
+  // #Q'YY, #Q YY, #Q-YY, #Q'YYYY, #Q YYYY, #Q-YYYY, #QYY, #QYYYY
+  const numQFirst = /^([1-4])Q[\s\-/']?(\d{2}|\d{4})$/.exec(cleaned);
+  if (numQFirst) {
+    const year = expandTwoDigitYear(numQFirst[2]);
+    return `${year}-Q${numQFirst[1]}`;
+  }
+
+  return cleaned.replace(/\s+/g, '');
+}
+
+/**
+ * Formats a quarter for UI display as "Q1'22", "Q3'25", etc.
+ * Preserves canonical YYYY-Q# internally for storage, sorting, and calculations.
+ */
+export function formatQuarterDisplay(value: string | undefined | null): string {
+  if (!value) return '';
+  const normalized = normalizeQuarter(value);
+  const match = /^(\d{4})-Q([1-4])$/.exec(normalized);
+  if (!match) return String(value).trim();
+  return `Q${match[2]}'${match[1].slice(-2)}`;
+}
+
+/**
+ * Shifts a canonical YYYY-Q# quarter by a signed number of quarters (handling year rollover).
+ */
+export function shiftQuarter(period: string, deltaQuarters: number): string {
+  const normalized = normalizeQuarter(period);
+  const match = /^(\d{4})-Q([1-4])$/.exec(normalized);
+  if (!match) return '';
+  const year = Number.parseInt(match[1], 10);
+  const quarter = Number.parseInt(match[2], 10);
+  const total = year * 4 + (quarter - 1) + deltaQuarters;
+  const nextYear = Math.floor(total / 4);
+  const nextQuarter = (((total % 4) + 4) % 4) + 1;
+  return `${nextYear}-Q${nextQuarter}`;
+}
+
+export interface DerivedProjectMpEol {
+  mpStart: string;
+  eol: string;
+  isDerivedFromRunRate: boolean;
+  lastPositiveQuarter: string;
+}
+
+/**
+ * Derives display MP Start and EOL from positive RUN_RATE entries (> 0):
+ * - MP Start: earliest quarter with RunRateMu > 0
+ * - EOL: the quarter immediately after the last quarter with RunRateMu > 0
+ * Falls back to stored CurrentMPStart / CurrentEOL if no positive Run Rate exists.
+ */
+export function deriveProjectMpEolFromRunRates(
+  project: Pick<ProjectRecord, 'ProjectID' | 'CurrentMPStart' | 'CurrentEOL'>,
+  runRates: ReadonlyArray<Pick<RunRateRecord, 'SnapshotID' | 'ProjectID' | 'ProductionPeriod' | 'RunRateMu'>>,
+  activeSnapshotId?: string | null,
+): DerivedProjectMpEol {
+  const filterBySnap = Boolean(activeSnapshotId && activeSnapshotId !== '__NONE__');
+  const positivePeriods: string[] = [];
+
+  for (const rr of runRates) {
+    if (rr.ProjectID !== project.ProjectID) continue;
+    if (filterBySnap && rr.SnapshotID !== activeSnapshotId) continue;
+    if (rr.RunRateMu === null || !Number.isFinite(rr.RunRateMu) || rr.RunRateMu <= 0) continue;
+    const norm = normalizeQuarter(rr.ProductionPeriod);
+    if (/^\d{4}-Q[1-4]$/.test(norm)) {
+      positivePeriods.push(norm);
+    }
+  }
+
+  if (positivePeriods.length > 0) {
+    positivePeriods.sort();
+    const mpStart = positivePeriods[0];
+    const lastPositiveQuarter = positivePeriods[positivePeriods.length - 1];
+    const eol = shiftQuarter(lastPositiveQuarter, 1);
+    return {
+      mpStart,
+      eol,
+      isDerivedFromRunRate: true,
+      lastPositiveQuarter,
+    };
+  }
+
+  return {
+    mpStart: normalizeQuarter(project.CurrentMPStart),
+    eol: normalizeQuarter(project.CurrentEOL),
+    isDerivedFromRunRate: false,
+    lastPositiveQuarter: '',
+  };
 }
 
 export type EntityIdPrefix =

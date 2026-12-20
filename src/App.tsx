@@ -650,6 +650,8 @@ export default function App() {
             <ProjectsView
               projects={snapshot.projects}
               projectBom={snapshot.projectBom}
+              runRates={snapshot.runRates}
+              activeSnapshotId={activeSnapshot?.SnapshotID ?? null}
               memoryGenerations={refLists.memoryGenerations}
               moduleTypes={refLists.moduleTypes}
               onNewProject={() =>

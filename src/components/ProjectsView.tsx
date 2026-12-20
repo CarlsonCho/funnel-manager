@@ -18,13 +18,16 @@ import type {
   ProjectBomRecord,
   ProjectLifeCycle,
   ProjectRecord,
+  RunRateRecord,
 } from '../db/types';
 import {
   DRAM_NODE_ORDER_MAP,
   DRAM_PROCESS_NODE_OPTIONS,
   PROJECT_LIFECYCLE_OPTIONS,
+  deriveProjectMpEolFromRunRates,
   formatDramProcessNodeDisplay,
   formatKstDate,
+  formatQuarterDisplay,
   sortProjectsForAdjacency,
 } from '../utils/businessRules';
 import { LifeCycleBadge } from './ui/StatusIndicators';
@@ -42,6 +45,8 @@ type SortField =
 interface ProjectsViewProps {
   projects: ProjectRecord[];
   projectBom: ProjectBomRecord[];
+  runRates?: RunRateRecord[];
+  activeSnapshotId?: string | null;
   memoryGenerations: string[];
   moduleTypes: string[];
   onNewProject: () => void;
@@ -56,6 +61,8 @@ interface ProjectsViewProps {
 export function ProjectsView({
   projects,
   projectBom,
+  runRates = [],
+  activeSnapshotId = null,
   memoryGenerations,
   moduleTypes,
   onNewProject,
@@ -81,6 +88,14 @@ export function ProjectsView({
     }
     return map;
   }, [projectBom]);
+
+  const mpEolMap = useMemo(() => {
+    const map = new Map<string, ReturnType<typeof deriveProjectMpEolFromRunRates>>();
+    for (const p of projects) {
+      map.set(p.ProjectID, deriveProjectMpEolFromRunRates(p, runRates, activeSnapshotId));
+    }
+    return map;
+  }, [projects, runRates, activeSnapshotId]);
 
   const hasFilters =
     search.trim() !== '' ||
@@ -126,9 +141,14 @@ export function ProjectsView({
         const ob = DRAM_NODE_ORDER_MAP.get(b.DRAMProcessNode) ?? 99;
         return (oa - ob) * dir;
       }
+      if (sortField === 'CurrentMPStart') {
+        const mpA = mpEolMap.get(a.ProjectID)?.mpStart ?? a.CurrentMPStart ?? '';
+        const mpB = mpEolMap.get(b.ProjectID)?.mpStart ?? b.CurrentMPStart ?? '';
+        return mpA.localeCompare(mpB) * dir;
+      }
       return String(a[sortField] ?? '').localeCompare(String(b[sortField] ?? '')) * dir;
     });
-  }, [projects, search, genFilter, nodeFilter, moduleFilter, lifeCycleFilter, sortField, sortDir]);
+  }, [projects, mpEolMap, search, genFilter, nodeFilter, moduleFilter, lifeCycleFilter, sortField, sortDir]);
 
   const toggleSort = (field: SortField) => {
     if (sortField === field) {
@@ -459,10 +479,26 @@ export function ProjectsView({
                           <td className="px-2 py-2 max-w-[115px] truncate text-slate-600" title={project.Platform}>
                             {project.Platform || <span className="text-slate-300">—</span>}
                           </td>
-                          <td className="px-2 py-2 font-mono text-[10.5px] tabular-nums text-slate-700 whitespace-nowrap">
-                            <span>{project.CurrentMPStart || '—'}</span>
-                            <span className="mx-0.5 text-slate-300">→</span>
-                            <span>{project.CurrentEOL || '—'}</span>
+                          <td
+                            className="px-2 py-2 font-mono text-[10.5px] tabular-nums text-slate-700 whitespace-nowrap"
+                            title={(() => {
+                              const resolved = mpEolMap.get(project.ProjectID);
+                              if (!resolved?.isDerivedFromRunRate) return undefined;
+                              return `Auto-calculated from Run Rate (> 0): ${formatQuarterDisplay(resolved.mpStart)} – last production ${formatQuarterDisplay(resolved.lastPositiveQuarter)} (EOL ${formatQuarterDisplay(resolved.eol)})`;
+                            })()}
+                          >
+                            {(() => {
+                              const resolved = mpEolMap.get(project.ProjectID);
+                              const mpDisp = formatQuarterDisplay(resolved?.mpStart ?? project.CurrentMPStart);
+                              const eolDisp = formatQuarterDisplay(resolved?.eol ?? project.CurrentEOL);
+                              return (
+                                <>
+                                  <span>{mpDisp || '—'}</span>
+                                  <span className="mx-0.5 text-slate-300">→</span>
+                                  <span>{eolDisp || '—'}</span>
+                                </>
+                              );
+                            })()}
                           </td>
                           <td className="px-2 py-2 whitespace-nowrap">
                             <LifeCycleBadge value={project.LifeCycle} />

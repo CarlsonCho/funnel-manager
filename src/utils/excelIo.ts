@@ -81,6 +81,53 @@ function toNumberVal(raw: unknown, fallback = 1): number {
   return Number.isFinite(num) && num > 0 ? num : fallback;
 }
 
+function normalizeHeaderKey(key: string): string {
+  return key
+    .replace(/^\uFEFF/, '')
+    .trim()
+    .toLowerCase()
+    .replace(/[\s_\-/]+/g, '');
+}
+
+/**
+ * Looks up a cell value by checking canonical and alias header names
+ * (exact match first, then case/whitespace/underscore-insensitive match).
+ */
+function getRowValueByAliases(
+  row: Record<string, unknown>,
+  aliases: readonly string[],
+): unknown {
+  for (const alias of aliases) {
+    if (alias in row && row[alias] !== undefined && row[alias] !== null && String(row[alias]).trim() !== '') {
+      return row[alias];
+    }
+  }
+  const normalizedMap = new Map<string, unknown>();
+  for (const [k, v] of Object.entries(row)) {
+    normalizedMap.set(normalizeHeaderKey(k), v);
+  }
+  for (const alias of aliases) {
+    const val = normalizedMap.get(normalizeHeaderKey(alias));
+    if (val !== undefined && val !== null && String(val).trim() !== '') {
+      return val;
+    }
+  }
+  return '';
+}
+
+function hasRowValue(row: Record<string, unknown>, key: string): boolean {
+  if (key in row && row[key] !== undefined && row[key] !== null && String(row[key]).trim() !== '') {
+    return true;
+  }
+  const target = normalizeHeaderKey(key);
+  for (const [k, v] of Object.entries(row)) {
+    if (normalizeHeaderKey(k) === target && v !== undefined && v !== null && String(v).trim() !== '') {
+      return true;
+    }
+  }
+  return false;
+}
+
 function makeColumnWidths(headers: readonly string[], rows: Record<string, unknown>[]): XLSX.ColInfo[] {
   return headers.map((header) => {
     let maxLen = header.length;
@@ -629,10 +676,14 @@ export async function parseAndImportFile(
       maxVnd = Math.max(maxVnd, parseEntityIdNumber(vendorId, 'VND'));
     }
 
+    const rawIsRambus = hasRowValue(row, 'IsRambus')
+      ? toBoolean(getRowValueByAliases(row, ['IsRambus']))
+      : normalizeTextKey(vendorName) === 'rambus';
+
     const rec: VendorRecord = {
       VendorID: vendorId,
       VendorName: vendorName,
-      IsRambus: toBoolean(row.IsRambus),
+      IsRambus: rawIsRambus,
       VendorComment: toStringVal(row.VendorComment),
       CreatedAt: toStringVal(row.CreatedAt) || now,
       UpdatedAt: toStringVal(row.UpdatedAt) || now,
@@ -745,12 +796,46 @@ export async function parseAndImportFile(
         ModuleType: moduleType,
         Remark: remark,
       }),
-      OriginalMPStart: sanitizeQuarter(row.OriginalMPStart),
-      CurrentMPStart: sanitizeQuarter(row.CurrentMPStart),
-      OriginalEOL: sanitizeQuarter(row.OriginalEOL),
-      CurrentEOL: sanitizeQuarter(row.CurrentEOL),
+      OriginalMPStart: sanitizeQuarter(
+        getRowValueByAliases(row, [
+          'OriginalMPStart',
+          'OriginalMPStartQuarter',
+          'OrigMPStart',
+          'OrigMPStartQuarter',
+        ]),
+      ),
+      CurrentMPStart: sanitizeQuarter(
+        getRowValueByAliases(row, [
+          'CurrentMPStart',
+          'MPStartQuarter',
+          'CurrentMPStartQuarter',
+          'MPStart',
+        ]),
+      ),
+      OriginalEOL: sanitizeQuarter(
+        getRowValueByAliases(row, [
+          'OriginalEOL',
+          'OriginalEOLQuarter',
+          'OrigEOL',
+          'OrigEOLQuarter',
+        ]),
+      ),
+      CurrentEOL: sanitizeQuarter(
+        getRowValueByAliases(row, [
+          'CurrentEOL',
+          'CurrentEOLQuarter',
+          'EOLQuarter',
+          'EOL',
+        ]),
+      ),
       LifeCycle: lifeCycle,
-      LifeCycleEffectiveQuarter: sanitizeQuarter(row.LifeCycleEffectiveQuarter),
+      LifeCycleEffectiveQuarter: sanitizeQuarter(
+        getRowValueByAliases(row, [
+          'LifeCycleEffectiveQuarter',
+          'LifeCycleEffQuarter',
+          'LCEffectiveQuarter',
+        ]),
+      ),
       ProjectComment: toStringVal(row.ProjectComment),
       CreatedAt: toStringVal(row.CreatedAt) || now,
       UpdatedAt: toStringVal(row.UpdatedAt) || now,
@@ -930,7 +1015,7 @@ export async function parseAndImportFile(
   (sheetsToRead.get(WORKSHEET_NAMES.RUN_RATE) ?? []).forEach((row, index) => {
     const snapshotId = toStringVal(row.SnapshotID);
     const projectId = toStringVal(row.ProjectID);
-    const parsedQ = parseQuarter(toStringVal(row.ProductionPeriod));
+    const parsedQ = parseQuarter(normalizeQuarter(toStringVal(row.ProductionPeriod)));
     if (!snapshotId || !projectId || !parsedQ) {
       summary.warnings.push(`RUN_RATE row ${index + 2}: skipped invalid key fields.`);
       return;
@@ -982,7 +1067,7 @@ export async function parseAndImportFile(
   (sheetsToRead.get(WORKSHEET_NAMES.MARKET_SHARE) ?? []).forEach((row, index) => {
     const snapshotId = toStringVal(row.SnapshotID);
     const bomId = toStringVal(row.BOMID);
-    const parsedQ = parseQuarter(toStringVal(row.ProductionPeriod));
+    const parsedQ = parseQuarter(normalizeQuarter(toStringVal(row.ProductionPeriod)));
     if (!snapshotId || !bomId || !parsedQ) {
       summary.warnings.push(`MARKET_SHARE row ${index + 2}: skipped invalid key fields.`);
       return;
@@ -1042,7 +1127,7 @@ export async function parseAndImportFile(
   (sheetsToRead.get(WORKSHEET_NAMES.ASP) ?? []).forEach((row, index) => {
     const snapshotId = toStringVal(row.SnapshotID);
     const partId = toStringVal(row.PartID);
-    const parsedQ = parseQuarter(toStringVal(row.ProductionPeriod));
+    const parsedQ = parseQuarter(normalizeQuarter(toStringVal(row.ProductionPeriod)));
     if (!snapshotId || !partId || !parsedQ) {
       summary.warnings.push(`ASP row ${index + 2}: skipped invalid key fields.`);
       return;
@@ -1115,7 +1200,7 @@ export async function parseAndImportFile(
   // 12. ACTUAL_SALES (independent from snapshots)
   (sheetsToRead.get(WORKSHEET_NAMES.ACTUAL_SALES) ?? []).forEach((row, index) => {
     const partId = toStringVal(row.PartID);
-    const parsedQ = parseQuarter(toStringVal(row.ProductionPeriod));
+    const parsedQ = parseQuarter(normalizeQuarter(toStringVal(row.ProductionPeriod)));
     if (!partId || !parsedQ) {
       summary.warnings.push(`ACTUAL_SALES row ${index + 2}: skipped invalid key fields.`);
       return;
@@ -1167,7 +1252,7 @@ export async function parseAndImportFile(
 
   // 13. PRICE_PROTECTION (account-level, unique ProductionPeriod, 6-decimal precision)
   (sheetsToRead.get(WORKSHEET_NAMES.PRICE_PROTECTION) ?? []).forEach((row, index) => {
-    const parsedQ = parseQuarter(toStringVal(row.ProductionPeriod));
+    const parsedQ = parseQuarter(normalizeQuarter(toStringVal(row.ProductionPeriod)));
     const adjRaw = toNullableNumber(row.PPAdjustment);
     if (!parsedQ || adjRaw === null) {
       summary.warnings.push(`PRICE_PROTECTION row ${index + 2}: skipped invalid quarter or PPAdjustment.`);

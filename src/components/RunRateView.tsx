@@ -1,7 +1,9 @@
-import { useMemo, useState } from 'react';
+import { Fragment, useMemo, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
+  ChevronDown,
+  ChevronRight,
   Filter,
   Info,
   Lock,
@@ -11,14 +13,18 @@ import {
 import type {
   DatabaseSnapshot,
   ProjectLifeCycle,
+  ProjectRecord,
   RunRateRecord,
   SnapshotRecord,
 } from '../db/types';
 import {
   DRAM_PROCESS_NODE_OPTIONS,
   PROJECT_LIFECYCLE_OPTIONS,
+  deriveProjectMpEolFromRunRates,
   formatDramProcessNodeDisplay,
   formatKstDate,
+  formatQuarterDisplay,
+  sortProjectsForAdjacency,
 } from '../utils/businessRules';
 import {
   ALL_CANONICAL_QUARTERS,
@@ -99,6 +105,8 @@ export function RunRateView({
   const [draft, setDraft] = useState<CellDraft | null>(null);
   const [metaDrawer, setMetaDrawer] = useState<RunRateMetaDrawer | null>(null);
   const [savingMeta, setSavingMeta] = useState(false);
+  // Default: ALL groups collapsed
+  const [expandedGroups, setExpandedGroups] = useState<Set<string>>(() => new Set());
 
   const quarters = useMemo(() => {
     const list = generateQuarterRange(startQuarter, endQuarter);
@@ -162,6 +170,61 @@ export function RunRateView({
       remarkFilter ||
       lifeCycleFilter,
   );
+
+  // Group filtered projects by "Module Type - Speed"
+  const projectGroups = useMemo(() => {
+    const map = new Map<
+      string,
+      { key: string; moduleType: string; speed: string; projects: ProjectRecord[] }
+    >();
+    for (const p of filteredProjects) {
+      const moduleType = (p.ModuleType ?? '').trim() || '—';
+      const speed = (p.Speed ?? '').trim() || '—';
+      const key = `${moduleType} - ${speed}`;
+      const existing = map.get(key);
+      if (existing) {
+        existing.projects.push(p);
+      } else {
+        map.set(key, { key, moduleType, speed, projects: [p] });
+      }
+    }
+    return Array.from(map.values())
+      .map((g) => ({
+        ...g,
+        projects: sortProjectsForAdjacency(g.projects),
+      }))
+      .sort((a, b) => {
+        const modCmp = a.moduleType.localeCompare(b.moduleType);
+        if (modCmp !== 0) return modCmp;
+        const speedA = Number.parseFloat(a.speed);
+        const speedB = Number.parseFloat(b.speed);
+        if (Number.isFinite(speedA) && Number.isFinite(speedB) && speedA !== speedB) {
+          return speedA - speedB;
+        }
+        return a.speed.localeCompare(b.speed);
+      });
+  }, [filteredProjects]);
+
+  const toggleGroup = (groupKey: string) => {
+    setExpandedGroups((prev) => {
+      const next = new Set(prev);
+      if (next.has(groupKey)) next.delete(groupKey);
+      else next.add(groupKey);
+      return next;
+    });
+  };
+
+  const expandAllGroups = () => {
+    setExpandedGroups(new Set(projectGroups.map((g) => g.key)));
+  };
+
+  const collapseAllGroups = () => {
+    setExpandedGroups(new Set());
+  };
+
+  const allGroupsExpanded =
+    projectGroups.length > 0 && projectGroups.every((g) => expandedGroups.has(g.key));
+  const anyGroupExpanded = projectGroups.some((g) => expandedGroups.has(g.key));
 
   const engine = useMemo(
     () =>
@@ -278,29 +341,53 @@ export function RunRateView({
       </div>
 
       {/* Tabs */}
-      <div className="flex items-center gap-1 border-b border-slate-200">
-        <button
-          type="button"
-          onClick={() => setActiveTab('run-rate')}
-          className={`border-b-2 px-3 py-2 text-xs font-medium transition-colors whitespace-nowrap ${
-            activeTab === 'run-rate'
-              ? 'border-blue-700 text-blue-800'
-              : 'border-transparent text-slate-600 hover:text-slate-900'
-          }`}
-        >
-          Project Run Rate (Mu)
-        </button>
-        <button
-          type="button"
-          onClick={() => setActiveTab('market-share')}
-          className={`border-b-2 px-3 py-2 text-xs font-medium transition-colors whitespace-nowrap ${
-            activeTab === 'market-share'
-              ? 'border-blue-700 text-blue-800'
-              : 'border-transparent text-slate-600 hover:text-slate-900'
-          }`}
-        >
-          Market Share Matrix (%)
-        </button>
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200">
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={() => setActiveTab('run-rate')}
+            className={`border-b-2 px-3 py-2 text-xs font-medium transition-colors whitespace-nowrap ${
+              activeTab === 'run-rate'
+                ? 'border-blue-700 text-blue-800'
+                : 'border-transparent text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            Project Run Rate (Mu)
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('market-share')}
+            className={`border-b-2 px-3 py-2 text-xs font-medium transition-colors whitespace-nowrap ${
+              activeTab === 'market-share'
+                ? 'border-blue-700 text-blue-800'
+                : 'border-transparent text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            Market Share Matrix (%)
+          </button>
+        </div>
+
+        {activeTab === 'run-rate' && projectGroups.length > 0 && (
+          <div className="flex items-center gap-1 pb-1 text-[11px]">
+            <button
+              type="button"
+              onClick={expandAllGroups}
+              disabled={allGroupsExpanded}
+              className="rounded px-2 py-1 font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900 disabled:text-slate-300 disabled:hover:bg-transparent whitespace-nowrap"
+            >
+              Expand All
+            </button>
+            <span className="text-slate-200">|</span>
+            <button
+              type="button"
+              onClick={collapseAllGroups}
+              disabled={!anyGroupExpanded}
+              className="rounded px-2 py-1 font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900 disabled:text-slate-300 disabled:hover:bg-transparent whitespace-nowrap"
+            >
+              Collapse All
+            </button>
+          </div>
+        )}
       </div>
 
       {activeTab === 'market-share' ? (
@@ -426,7 +513,7 @@ export function RunRateView({
               >
                 {ALL_CANONICAL_QUARTERS.map((q) => (
                   <option key={q} value={q}>
-                    {q}
+                    {formatQuarterDisplay(q)}
                   </option>
                 ))}
               </select>
@@ -439,7 +526,7 @@ export function RunRateView({
               >
                 {ALL_CANONICAL_QUARTERS.map((q) => (
                   <option key={q} value={q}>
-                    {q}
+                    {formatQuarterDisplay(q)}
                   </option>
                 ))}
               </select>
@@ -463,8 +550,8 @@ export function RunRateView({
               <table className="w-full border-collapse text-left text-[11px]">
                 <thead className="sticky top-0 z-20 border-b border-slate-200 bg-slate-50 font-semibold text-slate-600">
                   <tr>
-                    <th className="sticky left-0 z-30 min-w-[290px] border-r border-slate-200 bg-slate-50 px-2.5 py-2 whitespace-nowrap">
-                      Project (ID · Life Cycle · EOL)
+                    <th className="sticky left-0 z-30 w-[300px] min-w-[300px] max-w-[300px] border-r border-slate-200 bg-slate-50 px-2.5 py-2 whitespace-nowrap">
+                      Module Type - Speed / Project
                     </th>
                     {yearGroups.map((yg) => (
                       <YearHeaderGroup key={yg.year} year={yg.year} quarters={yg.quarters} />
@@ -491,144 +578,258 @@ export function RunRateView({
                       </td>
                     </tr>
                   ) : (
-                    filteredProjects.map((project) => (
-                      <tr key={project.ProjectID} className="bg-white hover:bg-slate-50/70">
-                        <td className="sticky left-0 z-10 border-r border-slate-200 bg-white px-2.5 py-2">
-                          <div className="flex flex-col gap-1">
-                            <button
-                              type="button"
-                              onClick={() => onOpenProject(project.ProjectID)}
-                              className="truncate text-left font-mono text-[11px] font-semibold text-blue-800 hover:underline max-w-[270px]"
-                              title={project.ProjectName}
-                            >
-                              {project.ProjectName}
-                            </button>
-                            <div className="flex items-center gap-1.5 whitespace-nowrap text-[10px] text-slate-500">
-                              <span className="font-mono tabular-nums">{project.ProjectID}</span>
-                              {project.CurrentEOL && (
-                                <span className="font-mono tabular-nums text-slate-400">
-                                  · EOL {project.CurrentEOL}
-                                </span>
-                              )}
-                              <LifeCycleBadge value={project.LifeCycle} />
-                            </div>
-                          </div>
-                        </td>
-
-                        {yearGroups.map((yg) => {
-                          let yrSum = 0;
-                          let yrHasValue = false;
-                          const qCells = yg.quarters.map((q) => {
-                            const elig = engine.getProjectEligibility(project.ProjectID, q);
-                            const rec = engine.getRunRateRecord(project.ProjectID, q);
-                            const val = rec?.RunRateMu ?? null;
-                            if (elig.eligible && val !== null) {
-                              yrSum += val;
-                              yrHasValue = true;
-                            }
-                            const cellKey = `${project.ProjectID}::${q}`;
-                            const isEditing = draft?.key === cellKey;
-                            const displayVal = val === null ? '' : String(val);
-
-                            if (!elig.eligible) {
-                              return (
-                                <td
-                                  key={q}
-                                  title={`${elig.reason ?? 'Ineligible'}${val !== null ? ` · Protected stored value: ${val} Mu` : ''}`}
-                                  className="min-w-[74px] border-r border-slate-100 bg-slate-100 px-1.5 py-1.5 text-right font-mono text-[10.5px] text-slate-400 select-none"
+                    projectGroups.map((group) => {
+                      const isExpanded = expandedGroups.has(group.key);
+                      return (
+                        <Fragment key={group.key}>
+                          {/* Group Summary Row */}
+                          <tr
+                            className="bg-slate-50/90 hover:bg-slate-100/80 border-t border-slate-200 cursor-pointer"
+                            onClick={() => toggleGroup(group.key)}
+                          >
+                            <td className="sticky left-0 z-10 border-r border-slate-200 bg-slate-50 px-2.5 py-2">
+                              <div className="flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    toggleGroup(group.key);
+                                  }}
+                                  aria-expanded={isExpanded}
+                                  aria-label={`${isExpanded ? 'Collapse' : 'Expand'} group ${group.key}`}
+                                  className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded border border-slate-300 bg-white text-slate-600 hover:border-blue-600 hover:text-blue-700"
                                 >
-                                  N/A
-                                </td>
-                              );
-                            }
+                                  {isExpanded ? (
+                                    <ChevronDown className="h-3.5 w-3.5" />
+                                  ) : (
+                                    <ChevronRight className="h-3.5 w-3.5" />
+                                  )}
+                                </button>
+                                <span className="font-mono text-[11.5px] font-bold text-slate-900 whitespace-nowrap">
+                                  {group.key}
+                                </span>
+                                <span className="ml-1 font-mono text-[10px] text-slate-500 whitespace-nowrap">
+                                  ({group.projects.length})
+                                </span>
+                              </div>
+                            </td>
 
-                            return (
-                              <td
-                                key={q}
-                                className={`group relative min-w-[74px] border-r border-slate-100 p-0.5 ${
-                                  elig.needsReviewAfterResume ? 'bg-amber-50/60' : ''
-                                }`}
-                              >
-                                <div className="flex items-center">
-                                  {elig.needsReviewAfterResume && val !== null && (
-                                    <span
-                                      title="Project resumed from Cancelled — please review restored forecast value"
-                                      className="pl-0.5 text-amber-600 shrink-0"
+                            {yearGroups.map((yg) => {
+                              let groupYrSum = 0;
+                              let groupYrHasValue = false;
+                              const qCells = yg.quarters.map((q) => {
+                                let qSum = 0;
+                                let qHasValue = false;
+                                let qEligibleCount = 0;
+
+                                for (const p of group.projects) {
+                                  const elig = engine.getProjectEligibility(p.ProjectID, q);
+                                  if (!elig.eligible) continue;
+                                  qEligibleCount += 1;
+                                  const rec = engine.getRunRateRecord(p.ProjectID, q);
+                                  const val = rec?.RunRateMu ?? null;
+                                  if (val !== null) {
+                                    qSum += val;
+                                    qHasValue = true;
+                                    groupYrSum += val;
+                                    groupYrHasValue = true;
+                                  }
+                                }
+
+                                if (qEligibleCount === 0) {
+                                  return (
+                                    <td
+                                      key={q}
+                                      className="min-w-[74px] border-r border-slate-200/70 bg-slate-100 px-1.5 py-2 text-right font-mono text-[10.5px] text-slate-400 select-none"
                                     >
-                                      <AlertTriangle className="h-2.5 w-2.5" />
-                                    </span>
-                                  )}
-                                  <input
-                                    type="text"
-                                    inputMode="decimal"
-                                    aria-label={`Run rate Mu for ${project.ProjectName} in ${q}`}
-                                    value={isEditing ? draft.value : displayVal}
-                                    placeholder="—"
-                                    onFocus={() => setDraft({ key: cellKey, value: displayVal })}
-                                    onChange={(e) => setDraft({ key: cellKey, value: e.target.value })}
-                                    onBlur={async () => {
-                                      const raw = isEditing ? draft.value : displayVal;
-                                      setDraft(null);
-                                      await commitRunRateCell(project.ProjectID, q, raw);
-                                    }}
-                                    onKeyDown={(e) => {
-                                      if (e.key === 'Enter') {
-                                        (e.target as HTMLInputElement).blur();
-                                      } else if (e.key === 'Escape') {
-                                        setDraft(null);
-                                      }
-                                    }}
-                                    className={`w-full rounded px-1 py-1 text-right font-mono text-[11px] tabular-nums focus:bg-white focus:outline-none focus:ring-1 focus:ring-blue-600 ${
-                                      val === 0
-                                        ? 'font-semibold text-slate-700 bg-slate-50'
-                                        : 'bg-transparent text-slate-900'
-                                    }`}
-                                  />
-                                  <button
-                                    type="button"
-                                    tabIndex={-1}
-                                    onClick={() =>
-                                      setMetaDrawer({
-                                        projectId: project.ProjectID,
-                                        projectName: project.ProjectName,
-                                        quarter: q,
-                                        record: rec,
-                                        runRateMu: val,
-                                        source: rec?.Source ?? '',
-                                        comment: rec?.Comment ?? '',
-                                        needsReview: elig.needsReviewAfterResume,
-                                      })
-                                    }
-                                    title={
-                                      rec?.Source || rec?.Comment
-                                        ? `${rec.Source || '—'}${rec.Comment ? ` · ${rec.Comment}` : ''}`
-                                        : 'Source, Comment & Timestamp'
-                                    }
-                                    className="mr-0.5 rounded p-0.5 text-slate-300 opacity-0 transition-opacity group-hover:opacity-100 hover:text-blue-700"
-                                  >
-                                    <Info className="h-2.5 w-2.5" />
-                                  </button>
-                                  {(rec?.Comment || rec?.Source) && (
-                                    <span
-                                      aria-hidden="true"
-                                      className="pointer-events-none absolute right-0.5 top-0.5 h-1.5 w-1.5 rounded-full bg-blue-500/70 group-hover:opacity-0"
-                                    />
-                                  )}
-                                </div>
-                              </td>
-                            );
-                          });
+                                      N/A
+                                    </td>
+                                  );
+                                }
 
-                          return (
-                            <YearRowCells
-                              key={yg.year}
-                              quarterCells={qCells}
-                              subtotal={yrHasValue ? yrSum.toFixed(2) : '—'}
-                            />
-                          );
-                        })}
-                      </tr>
-                    ))
+                                return (
+                                  <td
+                                    key={q}
+                                    className="min-w-[74px] border-r border-slate-200/70 px-1.5 py-2 text-right font-mono text-[11px] font-semibold tabular-nums text-slate-900 whitespace-nowrap"
+                                  >
+                                    {qHasValue ? qSum.toFixed(2) : <span className="text-slate-300 font-normal">—</span>}
+                                  </td>
+                                );
+                              });
+
+                              return (
+                                <YearRowCells
+                                  key={yg.year}
+                                  quarterCells={qCells}
+                                  subtotal={groupYrHasValue ? groupYrSum.toFixed(2) : '—'}
+                                  isSummary
+                                />
+                              );
+                            })}
+                          </tr>
+
+                          {/* Child Project Rows (only when expanded) */}
+                          {isExpanded &&
+                            group.projects.map((project) => {
+                              const derivedDates = deriveProjectMpEolFromRunRates(
+                                project,
+                                snapshot.runRates,
+                                activeSnapshot?.SnapshotID ?? null,
+                              );
+                              const eolDisplay = formatQuarterDisplay(derivedDates.eol);
+
+                              return (
+                                <tr key={project.ProjectID} className="bg-white hover:bg-slate-50/70">
+                                  <td className="sticky left-0 z-10 w-[300px] min-w-[300px] max-w-[300px] border-r border-slate-200 bg-white pl-8 pr-2.5 py-2">
+                                    <div className="flex flex-col gap-1">
+                                      <button
+                                        type="button"
+                                        onClick={() => onOpenProject(project.ProjectID)}
+                                        className="truncate text-left font-mono text-[11px] font-semibold text-blue-800 hover:underline max-w-[258px]"
+                                        title={project.ProjectName}
+                                      >
+                                        {project.ProjectName}
+                                      </button>
+                                      <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[10px] text-slate-500">
+                                        {project.DRAMProcessNode && (
+                                          <span className="font-medium text-slate-700">
+                                            {formatDramProcessNodeDisplay(project.DRAMProcessNode)}
+                                          </span>
+                                        )}
+                                        {project.Remark && (
+                                          <span className="text-slate-600">· {project.Remark}</span>
+                                        )}
+                                        <span className="font-mono tabular-nums text-slate-400">
+                                          · {project.ProjectID}
+                                        </span>
+                                        {eolDisplay && (
+                                          <span className="font-mono tabular-nums text-slate-400">
+                                            · EOL {eolDisplay}
+                                          </span>
+                                        )}
+                                        <LifeCycleBadge value={project.LifeCycle} />
+                                      </div>
+                                    </div>
+                                  </td>
+
+                                  {yearGroups.map((yg) => {
+                                    let yrSum = 0;
+                                    let yrHasValue = false;
+                                    const qCells = yg.quarters.map((q) => {
+                                      const elig = engine.getProjectEligibility(project.ProjectID, q);
+                                      const rec = engine.getRunRateRecord(project.ProjectID, q);
+                                      const val = rec?.RunRateMu ?? null;
+                                      if (elig.eligible && val !== null) {
+                                        yrSum += val;
+                                        yrHasValue = true;
+                                      }
+                                      const cellKey = `${project.ProjectID}::${q}`;
+                                      const isEditing = draft?.key === cellKey;
+                                      const displayVal = val === null ? '' : String(val);
+
+                                      if (!elig.eligible) {
+                                        return (
+                                          <td
+                                            key={q}
+                                            title={`${elig.reason ?? 'Ineligible'}${val !== null ? ` · Protected stored value: ${val} Mu` : ''}`}
+                                            className="min-w-[74px] border-r border-slate-100 bg-slate-100 px-1.5 py-1.5 text-right font-mono text-[10.5px] text-slate-400 select-none"
+                                          >
+                                            N/A
+                                          </td>
+                                        );
+                                      }
+
+                                      return (
+                                        <td
+                                          key={q}
+                                          className={`group relative min-w-[74px] border-r border-slate-100 p-0.5 ${
+                                            elig.needsReviewAfterResume ? 'bg-amber-50/60' : ''
+                                          }`}
+                                        >
+                                          <div className="flex items-center">
+                                            {elig.needsReviewAfterResume && val !== null && (
+                                              <span
+                                                title="Project resumed from Cancelled — please review restored forecast value"
+                                                className="pl-0.5 text-amber-600 shrink-0"
+                                              >
+                                                <AlertTriangle className="h-2.5 w-2.5" />
+                                              </span>
+                                            )}
+                                            <input
+                                              type="text"
+                                              inputMode="decimal"
+                                              aria-label={`Run rate Mu for ${project.ProjectName} in ${formatQuarterDisplay(q)}`}
+                                              value={isEditing ? draft.value : displayVal}
+                                              placeholder="—"
+                                              onFocus={() => setDraft({ key: cellKey, value: displayVal })}
+                                              onChange={(e) => setDraft({ key: cellKey, value: e.target.value })}
+                                              onBlur={async () => {
+                                                const raw = isEditing ? draft.value : displayVal;
+                                                setDraft(null);
+                                                await commitRunRateCell(project.ProjectID, q, raw);
+                                              }}
+                                              onKeyDown={(e) => {
+                                                if (e.key === 'Enter') {
+                                                  (e.target as HTMLInputElement).blur();
+                                                } else if (e.key === 'Escape') {
+                                                  setDraft(null);
+                                                }
+                                              }}
+                                              className={`w-full rounded px-1 py-1 text-right font-mono text-[11px] tabular-nums focus:bg-white focus:outline-none focus:ring-1 focus:ring-blue-600 ${
+                                                val === 0
+                                                  ? 'font-semibold text-slate-700 bg-slate-50'
+                                                  : 'bg-transparent text-slate-900'
+                                              }`}
+                                            />
+                                            <button
+                                              type="button"
+                                              tabIndex={-1}
+                                              onClick={() =>
+                                                setMetaDrawer({
+                                                  projectId: project.ProjectID,
+                                                  projectName: project.ProjectName,
+                                                  quarter: q,
+                                                  record: rec,
+                                                  runRateMu: val,
+                                                  source: rec?.Source ?? '',
+                                                  comment: rec?.Comment ?? '',
+                                                  needsReview: elig.needsReviewAfterResume,
+                                                })
+                                              }
+                                              title={
+                                                rec?.Source || rec?.Comment
+                                                  ? `${rec.Source || '—'}${rec.Comment ? ` · ${rec.Comment}` : ''}`
+                                                  : 'Source, Comment & Timestamp'
+                                              }
+                                              className="mr-0.5 rounded p-0.5 text-slate-300 opacity-0 transition-opacity group-hover:opacity-100 hover:text-blue-700"
+                                            >
+                                              <Info className="h-2.5 w-2.5" />
+                                            </button>
+                                            {(rec?.Comment || rec?.Source) && (
+                                              <span
+                                                aria-hidden="true"
+                                                className="pointer-events-none absolute right-0.5 top-0.5 h-1.5 w-1.5 rounded-full bg-blue-500/70 group-hover:opacity-0"
+                                              />
+                                            )}
+                                          </div>
+                                        </td>
+                                      );
+                                    });
+
+                                    return (
+                                      <YearRowCells
+                                        key={yg.year}
+                                        quarterCells={qCells}
+                                        subtotal={yrHasValue ? yrSum.toFixed(2) : '—'}
+                                      />
+                                    );
+                                  })}
+                                </tr>
+                              );
+                            })}
+                        </Fragment>
+                      );
+                    })
                   )}
                 </tbody>
               </table>
@@ -664,7 +865,7 @@ export function RunRateView({
                   {metaDrawer.projectName}
                 </p>
                 <p className="font-mono text-[10px] text-slate-500">
-                  {metaDrawer.projectId} · {metaDrawer.quarter}
+                  {metaDrawer.projectId} · {formatQuarterDisplay(metaDrawer.quarter)}
                 </p>
               </div>
               <button
@@ -750,7 +951,7 @@ function YearHeaderGroup({ year, quarters }: { year: number; quarters: string[] 
           key={q}
           className="min-w-[74px] border-r border-slate-100 px-1.5 py-2 text-right font-mono tabular-nums whitespace-nowrap"
         >
-          {q}
+          {formatQuarterDisplay(q)}
         </th>
       ))}
       <th className="min-w-[68px] border-r border-slate-200 bg-slate-100/90 px-2 py-2 text-right font-mono tabular-nums text-slate-800 whitespace-nowrap">
@@ -763,14 +964,22 @@ function YearHeaderGroup({ year, quarters }: { year: number; quarters: string[] 
 function YearRowCells({
   quarterCells,
   subtotal,
+  isSummary = false,
 }: {
   quarterCells: React.ReactNode[];
   subtotal: string;
+  isSummary?: boolean;
 }) {
   return (
     <>
       {quarterCells}
-      <td className="border-r border-slate-200 bg-slate-50 px-2 py-1.5 text-right font-mono text-[11px] font-semibold tabular-nums text-slate-800 whitespace-nowrap">
+      <td
+        className={`border-r border-slate-200 px-2 py-1.5 text-right font-mono text-[11px] tabular-nums whitespace-nowrap ${
+          isSummary
+            ? 'bg-slate-100 font-bold text-slate-900'
+            : 'bg-slate-50 font-semibold text-slate-800'
+        }`}
+      >
         {subtotal}
       </td>
     </>

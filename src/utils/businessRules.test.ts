@@ -5,13 +5,17 @@ import {
   DEVICE_DESIGN_STATUS_OPTIONS,
   PROJECT_LIFECYCLE_OPTIONS,
   buildClonedBomInputs,
+  deriveProjectMpEolFromRunRates,
   formatDramProcessNodeDisplay,
   formatEntityId,
   formatKstDate,
+  formatQuarterDisplay,
   generateProjectName,
   isValidQuarter,
   normalizeDramProcessNode,
+  normalizeQuarter,
   parseEntityIdNumber,
+  shiftQuarter,
   sortProjectsForAdjacency,
   validateBomInput,
   validatePartInput,
@@ -312,3 +316,67 @@ test('sortProjectsForAdjacency keeps Main/Sub and DRAM nodes visually adjacent',
     ['PRJ-1', 'PRJ-2', 'PRJ-3'],
   );
 });
+
+test('normalizeQuarter converts QxYY and alternate formats into canonical YYYY-Q#', () => {
+  assert.equal(normalizeQuarter("Q1'22"), '2022-Q1');
+  assert.equal(normalizeQuarter("Q3’25"), '2025-Q3');
+  assert.equal(normalizeQuarter('Q4 2028'), '2028-Q4');
+  assert.equal(normalizeQuarter('2022Q1'), '2022-Q1');
+  assert.equal(normalizeQuarter('2025-Q3'), '2025-Q3');
+  assert.equal(normalizeQuarter('2026/Q2'), '2026-Q2');
+  assert.equal(normalizeQuarter("1Q'22"), '2022-Q1');
+  assert.equal(normalizeQuarter(''), '');
+  assert.equal(isValidQuarter(normalizeQuarter("Q1'22")), true);
+  assert.equal(isValidQuarter(normalizeQuarter('Q5 2026')), false);
+});
+
+test('formatQuarterDisplay formats quarters as QxYY and shiftQuarter handles year rollover', () => {
+  assert.equal(formatQuarterDisplay('2022-Q1'), "Q1'22");
+  assert.equal(formatQuarterDisplay('2025-Q3'), "Q3'25");
+  assert.equal(formatQuarterDisplay('2029-Q4'), "Q4'29");
+  assert.equal(formatQuarterDisplay("Q2'27"), "Q2'27");
+  assert.equal(formatQuarterDisplay(''), '');
+
+  assert.equal(shiftQuarter('2028-Q4', 1), '2029-Q1');
+  assert.equal(shiftQuarter('2026-Q1', 1), '2026-Q2');
+  assert.equal(shiftQuarter('2026-Q1', -1), '2025-Q4');
+});
+
+test('deriveProjectMpEolFromRunRates uses earliest >0 quarter and quarter after last >0 quarter', () => {
+  const project = {
+    ProjectID: 'PRJ-000001',
+    CurrentMPStart: '2024-Q1',
+    CurrentEOL: '2027-Q1',
+  };
+
+  const derived = deriveProjectMpEolFromRunRates(
+    project,
+    [
+      { SnapshotID: 'SNP-000001', ProjectID: 'PRJ-000001', ProductionPeriod: '2021-Q4', RunRateMu: 0 },
+      { SnapshotID: 'SNP-000001', ProjectID: 'PRJ-000001', ProductionPeriod: '2022-Q1', RunRateMu: 0.5 },
+      { SnapshotID: 'SNP-000001', ProjectID: 'PRJ-000001', ProductionPeriod: '2025-Q4', RunRateMu: 1.2 },
+      { SnapshotID: 'SNP-000001', ProjectID: 'PRJ-000001', ProductionPeriod: '2026-Q1', RunRateMu: 0 },
+      { SnapshotID: 'SNP-000001', ProjectID: 'PRJ-000001', ProductionPeriod: '2026-Q2', RunRateMu: null },
+      // Different snapshot should be ignored when activeSnapshotId is provided
+      { SnapshotID: 'SNP-000002', ProjectID: 'PRJ-000001', ProductionPeriod: '2028-Q3', RunRateMu: 9 },
+    ],
+    'SNP-000001',
+  );
+  assert.equal(derived.isDerivedFromRunRate, true);
+  assert.equal(derived.mpStart, '2022-Q1');
+  assert.equal(derived.lastPositiveQuarter, '2025-Q4');
+  assert.equal(derived.eol, '2026-Q1');
+  assert.equal(formatQuarterDisplay(derived.mpStart), "Q1'22");
+  assert.equal(formatQuarterDisplay(derived.eol), "Q1'26");
+
+  // Falls back to stored values when no positive run rate exists
+  const fallback = deriveProjectMpEolFromRunRates(
+    project,
+    [{ SnapshotID: 'SNP-000001', ProjectID: 'PRJ-000001', ProductionPeriod: '2025-Q1', RunRateMu: 0 }],
+    'SNP-000001',
+  );
+  assert.equal(fallback.isDerivedFromRunRate, false);
+  assert.equal(fallback.mpStart, '2024-Q1');
+  assert.equal(fallback.eol, '2027-Q1');
+});
+
